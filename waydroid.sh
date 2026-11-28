@@ -43,20 +43,40 @@ run_as_user() {
         "$@"
 }
 
-manage_environment_notifications() {
-    local mode="$1"
+original_notifications_status=""
 
-    notifications_status="$(run_as_user qdbus6 org.freedesktop.Notifications /org/freedesktop/Notifications org.freedesktop.Notifications.Inhibited)"
+get_notifications_status() {
+    run_as_user qdbus6 org.freedesktop.Notifications /org/freedesktop/Notifications org.freedesktop.Notifications.Inhibited
+}
 
-    if [[ "$mode" == 'disable' ]]; then
-        if [[ "$notifications_status" == 'false' ]]; then
-            run_as_user qdbus6 org.kde.kglobalaccel /component/plasmashell invokeShortcut "toggle do not disturb"
-        fi
-    elif [[ "$mode" == 'enable' ]]; then
-        if [[ "$notifications_status" == 'true' ]]; then
-            run_as_user qdbus6 org.kde.kglobalaccel /component/plasmashell invokeShortcut "toggle do not disturb"
-        fi
+# $1: true = "Não perturbe" ligado (notificações desativadas); false = desligado
+set_notifications_status() {
+    local desired="$1"
+    local current
+    current="$(get_notifications_status)"
+
+    if [[ "$current" != "$desired" ]]; then
+        run_as_user qdbus6 org.kde.kglobalaccel /component/plasmashell invokeShortcut "toggle do not disturb"
     fi
+}
+
+# Aplica o que foi escolhido no YAD, independente do estado atual
+apply_notifications_choice() {
+    [[ -z "$original_notifications_status" ]] && return 0
+
+    if [[ "$notifications_choice" == 'Desativada' ]]; then
+        set_notifications_status true
+    else
+        set_notifications_status false
+    fi
+}
+
+# Volta ao estado de antes do Waydroid (só roda uma vez)
+restore_notifications() {
+    [[ -z "$original_notifications_status" ]] && return 0
+
+    set_notifications_status "$original_notifications_status"
+    original_notifications_status=""
 }
 
 notify() {
@@ -420,8 +440,8 @@ copy_userdata_to_disk() {
 }
 
 notify_exit() {
-    trap 'notify "Waydroid encerrado de forma inesperada." critical; manage_environment_notifications enable' INT TERM
-    trap 'notify "Waydroid encerrado."; manage_environment_notifications enable' EXIT
+    trap 'notify "Waydroid encerrado de forma inesperada." critical; restore_notifications' INT TERM
+    trap 'notify "Waydroid encerrado."; restore_notifications' EXIT
 }
 
 cooldown() {
@@ -512,6 +532,7 @@ else
         --form \
         --field="Container::CB" "$containers" \
         --field="Copiar dados p/ mem::CB" "Não!Dados!Dados + Img" \
+        --field="Notificações::CB" "Ativada!Desativada" \
         --button="Cancelar:1" \
         --button="OK:0")
 
@@ -523,6 +544,9 @@ else
 
     container_profile=$(echo "$result" | cut -d'|' -f1)
     io_mode=$(echo "$result" | cut -d'|' -f2)
+    disable_notifications=$(echo "$result" | cut -d'|' -f3)
+    original_notifications_status="$(get_notifications_status)"
+    notifications_choice=$(echo "$result" | cut -d'|' -f3)
 
     copy_IMGs='false'
     case "$io_mode" in
@@ -559,7 +583,7 @@ else
                 systemctl start waydroid-container.service
                 while IFS= read -r process; do
                     if [[ $process == *"Android with user 0 is ready"* ]]; then
-                        manage_environment_notifications disable
+                        apply_notifications_choice
                         connect_adb
                     elif [[ $process == *"Did not receive a reply"* ]]; then
                         if cooldown; then
@@ -589,7 +613,7 @@ else
                         systemctl start waydroid-container.service
                         while IFS= read -r process; do
                             if [[ $process == *"Android with user 0 is ready"* ]]; then
-                                manage_environment_notifications disable
+                                apply_notifications_choice
                                 connect_adb
                             elif [[ $process == *"Did not receive a reply"* ]]; then
                                 if cooldown; then
@@ -608,7 +632,7 @@ else
                     systemctl start waydroid-container.service
                     while IFS= read -r process; do
                         if [[ $process == *"Android with user 0 is ready"* ]]; then
-                            manage_environment_notifications disable
+                            apply_notifications_choice
                             connect_adb
                         elif [[ $process == *"Did not receive a reply"* ]]; then
                             if cooldown; then
@@ -629,7 +653,7 @@ else
         fi
     fi
 
-    manage_environment_notifications enable
+    restore_notifications
     run_as_user systemd-run --user --scope waydroid session stop
     systemctl stop waydroid-container.service
 
