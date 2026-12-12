@@ -49,7 +49,6 @@ get_notifications_status() {
     run_as_user qdbus6 org.freedesktop.Notifications /org/freedesktop/Notifications org.freedesktop.Notifications.Inhibited
 }
 
-# $1: true = "Não perturbe" ligado (notificações desativadas); false = desligado
 set_notifications_status() {
     local desired="$1"
     local current
@@ -60,7 +59,6 @@ set_notifications_status() {
     fi
 }
 
-# Aplica o que foi escolhido no YAD, independente do estado atual
 apply_notifications_choice() {
     [[ -z "$original_notifications_status" ]] && return 0
 
@@ -71,7 +69,6 @@ apply_notifications_choice() {
     fi
 }
 
-# Volta ao estado de antes do Waydroid (só roda uma vez)
 restore_notifications() {
     [[ -z "$original_notifications_status" ]] && return 0
 
@@ -407,7 +404,7 @@ copy_userdata_to_disk() {
 
     cd /dev/shm
 
-    stdbuf -oL rsync -a --numeric-ids --info=progress2 --no-inc-recursive waydroid/ "'"$original_user_home"'"/.local/share/WAYDROID_CONTAINERS/"'"${container_profile}"'"/waydroid/
+    stdbuf -oL rsync -a --delete --numeric-ids --info=progress2 --no-inc-recursive waydroid/ "'"$original_user_home"'"/.local/share/WAYDROID_CONTAINERS/"'"${container_profile}"'"/waydroid_bkp/
 
     echo $? > "'"$pipe_status_file"'"
 
@@ -435,7 +432,7 @@ copy_userdata_to_disk() {
     fi
 
     rm -rf /dev/shm/waydroid
-    rm -rf "$original_user_home"/.local/share/WAYDROID_CONTAINERS/"$container_profile"/waydroid_bkp
+    mv "$original_user_home"/.local/share/WAYDROID_CONTAINERS/"$container_profile"/waydroid_bkp "$original_user_home"/.local/share/WAYDROID_CONTAINERS/"$container_profile"/waydroid
     rm -f "$pidfile"
 }
 
@@ -514,7 +511,6 @@ trap cleanup EXIT INT TERM
 
 if waydroid_state; then
 
-    # notify 'Fechando Waydroid..'
     run_as_user systemd-run --user --scope waydroid session stop
     systemctl stop waydroid-container.service
 
@@ -532,7 +528,7 @@ else
         --form \
         --field="Container::CB" "$containers" \
         --field="Copiar dados p/ mem::CB" "Não!Dados!Dados + Img" \
-        --field="Notificações::CB" "Ativada!Desativada" \
+        --field="Notificações::CB" "Desativada!Ativada" \
         --button="Cancelar:1" \
         --button="OK:0")
 
@@ -581,9 +577,9 @@ else
             if mount --bind "$original_user_home"/.local/share/WAYDROID_CONTAINERS/"$container_profile"/waydroid_media  "$original_user_home"/.local/share/waydroid/data/media; then
                 notify_exit
                 systemctl start waydroid-container.service
+                apply_notifications_choice
                 while IFS= read -r process; do
                     if [[ $process == *"Android with user 0 is ready"* ]]; then
-                        apply_notifications_choice
                         connect_adb
                     elif [[ $process == *"Did not receive a reply"* ]]; then
                         if cooldown; then
@@ -611,9 +607,9 @@ else
                     if [ -f "/tmp/waydroid_IMGs_on_mem" ]; then
                         notify_exit
                         systemctl start waydroid-container.service
+                        apply_notifications_choice
                         while IFS= read -r process; do
                             if [[ $process == *"Android with user 0 is ready"* ]]; then
-                                apply_notifications_choice
                                 connect_adb
                             elif [[ $process == *"Did not receive a reply"* ]]; then
                                 if cooldown; then
@@ -630,9 +626,9 @@ else
                 else
                     notify_exit
                     systemctl start waydroid-container.service
+                    apply_notifications_choice
                     while IFS= read -r process; do
                         if [[ $process == *"Android with user 0 is ready"* ]]; then
-                            apply_notifications_choice
                             connect_adb
                         elif [[ $process == *"Did not receive a reply"* ]]; then
                             if cooldown; then
