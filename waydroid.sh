@@ -97,33 +97,44 @@ notify() {
     fi
 }
 
+check_memory() {
+    local data_src="$original_user_home/.local/share/WAYDROID_CONTAINERS/$container_profile/waydroid"
+    local img_src="/usr/share/waydroid-extra/images/$container_profile/system.img"
+    # local margin=$((512*1024**2)) # 512 MiB de folga
+    local margin=$((1024**3))   # 1 GiB de folga
+    local data_size img_size=0 shm_free tmp_free ram_free zram_gain
+
+    data_size=$(du -s -B1 "$data_src" | cut -f1)
+    [[ -n $data_size ]] || return 1
+    if [[ $copy_IMGs == true ]]; then
+        img_size=$(stat -Lc%s "$img_src") || return 1
+    fi
+
+    shm_free=$(df --output=avail -B1 /dev/shm | tail -n1)
+    tmp_free=$(df --output=avail -B1 /tmp | tail -n1)
+    ram_free=$(awk '/^MemAvailable:/ {printf "%.0f", $2*1024}' /proc/meminfo)
+    zram_gain=$(awk '$1 ~ /^\/dev\/zram/ {livre += $3 - $4} END {printf "%.0f", livre*1024/2}' /proc/swaps)
+
+    (( data_size + margin <= shm_free )) &&
+    (( img_size == 0 || img_size + 200000000 <= tmp_free )) &&
+    (( data_size + img_size + margin <= ram_free + zram_gain ))
+}
+
 pidfile="/tmp/waydroid_sync.pid"
 if [ -f "$pidfile" ]; then
     notify "Sincronização em andamento.."
     exit 1
 fi
 
-mem_free_space=0
-
 copy_userdata_to_mem() {
     local aborted=0
     local died=0
 
+    check_memory || { notify "Memória insuficiente para rodar Waydroid com folga copiando dados para memória." critical; exit 1; }
+
     touch "$pidfile"
     if [ "$copy_IMGs" == 'true' ]; then
         rm -f /tmp/system.img
-
-        src="/usr/share/waydroid-extra/images/${container_profile}/system.img"
-
-        size=$(stat -c%s "$src")
-
-        mem_free_space="$(df --output=avail -B1 /tmp | tail -n1)"
-        if [ $((size + 200000000)) -gt "$mem_free_space" ]; then
-            rm -f /tmp/system.img
-            notify "Falta de memória, não foi possível copiar as IMGs." critical
-            rm -f "$pidfile"
-            exit 1
-        fi
 
         fifo="/tmp/waydroid_progress_fifo_$$"
         mkfifo "$fifo"
@@ -244,16 +255,6 @@ copy_userdata_to_mem() {
         exit 1
     fi
 
-    src_size=$(du -sb "$original_user_home"/.local/share/waydroid | awk '{print $1}')
-
-    mem_free_space="$(df --output=avail -B1 /tmp | tail -n1)"
-    if [ $((src_size + 200000000)) -gt "$mem_free_space" ]; then
-        notify "Falta de memória, não foi possível copiar os dados do usuário. Retornar o backup manualmente." critical
-        rm -f /tmp/system.img
-        rm -f "$pidfile"
-        exit 1
-    fi
-
     fifo="/tmp/waydroid_progress_fifo_$$"
     mkfifo "$fifo"
 
@@ -282,7 +283,7 @@ copy_userdata_to_mem() {
 
     cd "'"$original_user_home"'"/.local/share/WAYDROID_CONTAINERS/"'"$container_profile"'"
 
-    stdbuf -oL rsync -a \
+    stdbuf -oL rsync -a -S -H \
         --numeric-ids \
         --info=progress2 \
         --no-inc-recursive \
@@ -404,7 +405,7 @@ copy_userdata_to_disk() {
 
     cd /dev/shm
 
-    stdbuf -oL rsync -a --delete --numeric-ids --info=progress2 --no-inc-recursive waydroid/ "'"$original_user_home"'"/.local/share/WAYDROID_CONTAINERS/"'"${container_profile}"'"/waydroid_bkp/
+    stdbuf -oL rsync -a -S -H --delete --numeric-ids --info=progress2 --no-inc-recursive waydroid/ "'"$original_user_home"'"/.local/share/WAYDROID_CONTAINERS/"'"${container_profile}"'"/waydroid_bkp/
 
     echo $? > "'"$pipe_status_file"'"
 
@@ -527,7 +528,7 @@ else
         --center \
         --form \
         --field="Container::CB" "$containers" \
-        --field="Copiar dados p/ mem::CB" "Não!Dados!Dados + Img" \
+        --field="Copiar dados p/ mem::CB" "Dados!Dados + Img!Não" \
         --field="Notificações::CB" "Desativada!Ativada" \
         --button="Cancelar:1" \
         --button="OK:0")
