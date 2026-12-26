@@ -512,7 +512,6 @@ trap cleanup EXIT INT TERM
 
 if waydroid_state; then
 
-    run_as_user systemd-run --user --scope waydroid session stop
     systemctl stop waydroid-container.service
 
     if [ "$data_in_mem" = 'true' ]; then
@@ -651,7 +650,6 @@ else
     fi
 
     restore_notifications
-    run_as_user systemd-run --user --scope waydroid session stop
     systemctl stop waydroid-container.service
 
     if [ "$data_in_mem" = 'true' ]; then
