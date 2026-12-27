@@ -101,13 +101,19 @@ check_memory() {
     local data_src="$original_user_home/.local/share/WAYDROID_CONTAINERS/$container_profile/waydroid"
     local img_src="/usr/share/waydroid-extra/images/$container_profile/system.img"
     # local margin=$((512*1024**2)) # 512 MiB de folga
-    local margin=$((1024**3))   # 1 GiB de folga
+    local shm_margin=$((1024**3))   # 1 GiB de folga
+    local tmp_margin=$((200*1024**2))
     local data_size img_size=0 shm_free tmp_free ram_free zram_gain
 
     data_size=$(du -s -B1 "$data_src" | cut -f1)
-    [[ -n $data_size ]] || return 1
+    if [[ -z $data_size ]]; then
+        return 1
+    fi
+
     if [[ $copy_IMGs == true ]]; then
-        img_size=$(stat -Lc%s "$img_src") || return 1
+        if ! img_size=$(stat -Lc%s "$img_src"); then
+            return 1
+        fi
     fi
 
     shm_free=$(df --output=avail -B1 /dev/shm | tail -n1)
@@ -115,9 +121,19 @@ check_memory() {
     ram_free=$(awk '/^MemAvailable:/ {printf "%.0f", $2*1024}' /proc/meminfo)
     zram_gain=$(awk '$1 ~ /^\/dev\/zram/ {livre += $3 - $4} END {printf "%.0f", livre*1024/2}' /proc/swaps)
 
-    (( data_size + margin <= shm_free )) &&
-    (( img_size == 0 || img_size + 200000000 <= tmp_free )) &&
-    (( data_size + img_size + margin <= ram_free + zram_gain ))
+    if (( data_size + shm_margin > shm_free )); then
+        return 1
+    fi
+
+    if (( img_size > 0 && img_size + tmp_margin > tmp_free )); then
+        return 1
+    fi
+
+    if (( data_size + img_size + shm_margin > ram_free + zram_gain )); then
+        return 1
+    fi
+
+    return 0
 }
 
 pidfile="/tmp/waydroid_sync.pid"
@@ -130,7 +146,10 @@ copy_userdata_to_mem() {
     local aborted=0
     local died=0
 
-    check_memory || { notify "Memória insuficiente para rodar Waydroid com folga copiando dados para memória." critical; exit 1; }
+    if ! check_memory; then
+        notify "Memória insuficiente para rodar Waydroid com folga." critical
+        exit 1
+    fi
 
     touch "$pidfile"
     if [ "$copy_IMGs" == 'true' ]; then
