@@ -100,9 +100,9 @@ notify() {
 check_memory() {
     local data_src="$original_user_home/.local/share/WAYDROID_CONTAINERS/$container_profile/waydroid"
     local img_src="/usr/share/waydroid-extra/images/$container_profile/system.img"
-    # local margin=$((512*1024**2)) # 512 MiB de folga
-    local shm_margin=$((1024**3))   # 1 GiB de folga
-    local tmp_margin=$((200*1024**2))
+    local shm_margin=$((512*1024**2))
+    local ram_margin=$((2560*1024**2))
+    local tmp_margin=$((100*1024**2))
     local data_size img_size=0 shm_free tmp_free ram_free zram_gain
 
     data_size=$(du -s -B1 "$data_src" | cut -f1)
@@ -129,11 +129,21 @@ check_memory() {
         return 1
     fi
 
-    if (( data_size + img_size + shm_margin > ram_free + zram_gain )); then
+    if (( data_size + img_size + ram_margin > ram_free + zram_gain )); then
         return 1
     fi
 
     return 0
+}
+
+restore_system_img() {
+    local img="/usr/share/waydroid-extra/images/$container_profile/system.img"
+
+    if [[ -L $img && -e ${img}_bkp ]]; then
+        mv -f "${img}_bkp" "$img"
+    fi
+
+    rm -f /tmp/system.img /tmp/waydroid_IMGs_on_mem
 }
 
 pidfile="/tmp/waydroid_sync.pid"
@@ -145,6 +155,23 @@ fi
 copy_userdata_to_mem() {
     local aborted=0
     local died=0
+
+    local profile_dir="$original_user_home/.local/share/WAYDROID_CONTAINERS/$container_profile"
+    local mem_mount exists=""
+    mem_mount="$(findmnt -no FSTYPE "$original_user_home/.local/share/waydroid")"
+
+    if [[ -e "$profile_dir/waydroid_bkp" ]]; then
+        exists="$profile_dir/waydroid_bkp"
+    fi
+
+    if [[ "$mem_mount" == 'tmpfs' ]]; then
+        exists+="${exists:+, }/dev/shm/waydroid"
+    fi
+
+    if [[ -n $exists ]]; then
+        notify "Erro: $exists já existe(m). Remova manualmente com cuidado antes de continuar." critical
+        exit 1
+    fi
 
     if ! check_memory; then
         notify "Memória insuficiente para rodar Waydroid com folga." critical
@@ -250,30 +277,6 @@ copy_userdata_to_mem() {
         touch /tmp/waydroid_IMGs_on_mem
     fi
 
-    mem_mount="$(findmnt -no FSTYPE "$original_user_home/.local/share/waydroid")"
-
-    if [[ -e "$original_user_home"/.local/share/WAYDROID_CONTAINERS/"$container_profile"/waydroid_bkp || "$mem_mount" == 'tmpfs' ]]; then
-        msg="Erro: "
-        exists=""
-
-        if [[ -e "$original_user_home"/.local/share/WAYDROID_CONTAINERS/"$container_profile"/waydroid_bkp ]]; then
-            exists+="${original_user_home}/.local/share/WAYDROID_CONTAINERS/${container_profile}/waydroid_bkp"
-        fi
-
-        if [[ -e "$original_user_home"/.local/share/WAYDROID_CONTAINERS/"$container_profile"/waydroid_bkp && "$mem_mount" == 'tmpfs' ]]; then
-            exists+=", "
-        fi
-
-        if [[ "$mem_mount" == 'tmpfs' ]]; then
-            exists+="/dev/shm/waydroid"
-        fi
-
-        msg+="$exists já existe(m). Remova manualmente com cuidado antes de continuar."
-        notify "$msg" critical
-        rm -f "$pidfile"
-        exit 1
-    fi
-
     fifo="/tmp/waydroid_progress_fifo_$$"
     mkfifo "$fifo"
 
@@ -349,13 +352,10 @@ copy_userdata_to_mem() {
     rm -f "$fifo"
 
     if [ $aborted -eq 1 ]; then
-        if [ -f '/tmp/waydroid_IMGs_on_mem' ]; then
-            rm -f /tmp/system.img  /tmp/waydroid_IMGs_on_mem
-        fi
+        restore_system_img
 
         rm -rf /dev/shm/waydroid
 
-        rm -rf "$original_user_home"/.local/share/WAYDROID_CONTAINERS/"$container_profile"/waydroid_bkp
         rm -f "$pidfile"
         exit 10
     fi
@@ -366,13 +366,10 @@ copy_userdata_to_mem() {
     esac
 
     if [ $died -eq 1 ]; then
-        if [ -f '/tmp/waydroid_IMGs_on_mem' ]; then
-            rm -f /tmp/system.img  /tmp/waydroid_IMGs_on_mem
-        fi
+        restore_system_img
 
         rm -rf /dev/shm/waydroid
 
-        rm -rf "$original_user_home"/.local/share/WAYDROID_CONTAINERS/"$container_profile"/waydroid_bkp
         rm -f "$pidfile"
 
         notify "Erro copiando dados para a memória.."
@@ -558,6 +555,7 @@ else
     fi
 
     container_profile=$(echo "$result" | cut -d'|' -f1)
+    restore_system_img
     io_mode=$(echo "$result" | cut -d'|' -f2)
     disable_notifications=$(echo "$result" | cut -d'|' -f3)
     original_notifications_status="$(get_notifications_status)"
