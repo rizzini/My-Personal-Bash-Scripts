@@ -103,7 +103,7 @@ check_memory() {
     local shm_margin=$((512*1024**2))
     local ram_margin=$((2560*1024**2))
     local tmp_margin=$((100*1024**2))
-    local data_size img_size=0 shm_free tmp_free ram_free zram_gain
+    local data_size img_size=0 shm_free tmp_free ram_free zram_gain deficit
 
     data_size=$(du -s -B1 "$data_src" | cut -f1)
     if [[ -z $data_size ]]; then
@@ -121,15 +121,24 @@ check_memory() {
     ram_free=$(awk '/^MemAvailable:/ {printf "%.0f", $2*1024}' /proc/meminfo)
     zram_gain=$(awk '$1 ~ /^\/dev\/zram/ {livre += $3 - $4} END {printf "%.0f", livre*1024/2}' /proc/swaps)
 
-    if (( data_size + shm_margin > shm_free )); then
-        return 1
+    deficit=$((data_size + shm_margin - shm_free))
+    if (( deficit > 0 )); then
+        memory_error+="Cópia dos dados: faltam $(((deficit + 1024**2 - 1) / 1024**2)) MB. "
     fi
 
-    if (( img_size > 0 && img_size + tmp_margin > tmp_free )); then
-        return 1
+    if (( img_size > 0 )); then
+        deficit=$((img_size + tmp_margin - tmp_free))
+        if (( deficit > 0 )); then
+            memory_error+="Cópia do system.img: faltam $(((deficit + 1024**2 - 1) / 1024**2)) MB. "
+        fi
     fi
 
-    if (( data_size + img_size + ram_margin > ram_free + zram_gain )); then
+    deficit=$((data_size + img_size + ram_margin - ram_free - zram_gain))
+    if (( deficit > 0 )); then
+        memory_error+="Memória livre: faltam $(((deficit + 1024**2 - 1) / 1024**2)) MB."
+    fi
+
+    if [[ -n $memory_error ]]; then
         return 1
     fi
 
@@ -173,8 +182,9 @@ copy_userdata_to_mem() {
         exit 1
     fi
 
+    memory_error=""
     if ! check_memory; then
-        notify "Memória insuficiente para rodar Waydroid com folga." critical
+        notify "${memory_error:-Não foi possível verificar a memória necessária.}" critical
         exit 1
     fi
 
