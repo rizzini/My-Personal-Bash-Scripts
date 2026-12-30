@@ -1,8 +1,9 @@
 #!/bin/bash
 get_cpu_values() {
-    read -r _ user nice system idle iowait irq softirq steal guest guest_nice < /proc/stat
-    total=$((user + nice + system + idle + iowait + irq + softirq + steal + guest + guest_nice))
-    echo "$idle $total"
+    local _ user nice system idle iowait irq softirq steal
+    read -r _ user nice system idle iowait irq softirq steal _ < /proc/stat
+    total=$((user + nice + system + idle + iowait + irq + softirq + steal))
+    echo "$((idle + iowait)) $total"
 }
 read -r idle1 total1 < <(get_cpu_values)
 sleep 0.5
@@ -20,6 +21,19 @@ stamp_file="/tmp/.taskbar_cpu_usage_last_run"
 now=$(date +%s)
 if [[ ! -f "$stamp_file" ]] || (( now > $(cat "$stamp_file") )); then
     echo $((now + 1)) > "$stamp_file"
-    ps -eo comm=,pcpu= --sort=-pcpu | awk '$1!="chrome" && $1!="easyeffects" && $1!="fish" && $1!="ps" && $1!="kwin_wayland" && $1!="Xwayland" && $1 !~ /^kworker\// {printf "%s -> %.1f%%\n", $1, $2}' | head -n 5 > /tmp/taskbar_cpu_usage_hover
+    hover_file="/tmp/taskbar_cpu_usage_hover"
+    {
+        LC_ALL=C top -b -n 2 -d 0.5 -w 512 |
+            awk '
+                $1 == "PID" { sample++; next }
+                sample == 2 && NF >= 12 {
+                    name = $12
+                    for (i = 13; i <= NF; i++) name = name " " $i
+                    if (count < 5 && name !~ /^(chrome|easyeffects|fish|top|kwin_wayland|Xwayland)$/ && name !~ /^kworker\//) {
+                        printf "%s -> %.1f%%\n", name, $9
+                        count++
+                    }
+                }' > "$hover_file.$$" &&
+            mv -f "$hover_file.$$" "$hover_file"
+    } > /dev/null 2>&1 &
 fi
-
