@@ -9,28 +9,33 @@ convert_units() {
     local unit_mode=$1
     local is_speed=$2
     local bytes=$3
-    local value unit
+    local value unit divisor
     local suffix=""
 
     if [ "$is_speed" -eq 1 ]; then
         suffix="/s"
     fi
 
-    case "$unit_mode" in
-        1)
-            value=$(awk "BEGIN { printf \"%.2f\", $bytes/1024 }")
-            unit="KiB"
-            ;;
-        2)
-            value=$(awk "BEGIN { printf \"%.2f\", $bytes/1024/1024 }")
-            unit="MiB"
-            ;;
-        *)
-            echo "Modo de unidade inválido: $unit_mode" >&2
-            return 1
-            ;;
-    esac
+    if [ "$unit_mode" = 3 ]; then
+        if (( bytes >= 1024*1024*1024 )); then
+            divisor=$((1024*1024*1024)) unit="GiB"
+        elif (( bytes >= 1024*1024 )); then
+            divisor=$((1024*1024)) unit="MiB"
+        else
+            divisor=1024 unit="KiB"
+        fi
+    else
+        case "$unit_mode" in
+            1) divisor=1024 unit="KiB" ;;
+            2) divisor=$((1024*1024)) unit="MiB" ;;
+            *)
+                echo "Modo de unidade inválido: $unit_mode" >&2
+                return 1
+                ;;
+        esac
+    fi
 
+    value=$(awk "BEGIN { printf \"%.2f\", $bytes/$divisor }")
     echo "${value}${unit}${suffix}"
 }
 
@@ -68,7 +73,7 @@ if [ "$1" = "hover" ]; then
     uptime_str=$(format_uptime)
 
     output="+Total+ | Uptime: $uptime_str
-Download: $(convert_units "$unit_mode" 0 "$rx") | Upload: $(convert_units "$unit_mode" 0 "$tx")"
+Download: $(convert_units 3 0 "$rx") | Upload: $(convert_units 3 0 "$tx")"
 
     printf '%s\n%s\n' "$now" "$output" > "$cache"
     printf '%s\n' "$output"
