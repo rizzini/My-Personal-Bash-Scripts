@@ -29,6 +29,7 @@ fi
 
 logfile="/tmp/waydroid_logs/${instance_mode}_waydroid_$(date +%H_%M_%S)_$$_$RANDOM.log"
 exec > >(tee -a "$logfile") 2>&1
+PS4='+ ${EPOCHREALTIME} '
 set -x
 
 original_user="${SUDO_USER:-$USER}"
@@ -400,7 +401,11 @@ copy_userdata_to_disk() {
         mv /usr/share/waydroid-extra/images/"${container_profile}"/system.img_bkp /usr/share/waydroid-extra/images/"${container_profile}"/system.img
     fi
 
-    umount /dev/shm/waydroid/data/media
+    if mountpoint -q /dev/shm/waydroid/data/media && ! umount /dev/shm/waydroid/data/media; then
+        notify "Não foi possível desmontar a pasta de mídia. Sincronização cancelada. NÃO reinicie: os dados estão em /dev/shm/waydroid." critical
+        rm -f "$pidfile"
+        exit 1
+    fi
 
     fifo="/tmp/waydroid_progress_fifo_$$"
     mkfifo "$fifo"
@@ -431,7 +436,7 @@ copy_userdata_to_disk() {
 
     cd /dev/shm
 
-    stdbuf -oL rsync -a -S -H --delete --numeric-ids --info=progress2 --no-inc-recursive waydroid/ "'"$original_user_home"'"/.local/share/WAYDROID_CONTAINERS/"'"${container_profile}"'"/waydroid_bkp/
+    stdbuf -oL rsync -a -S -H --delete --numeric-ids --info=progress2 waydroid/ "'"$original_user_home"'"/.local/share/WAYDROID_CONTAINERS/"'"${container_profile}"'"/waydroid_bkp/
 
     echo $? > "'"$pipe_status_file"'"
 
@@ -440,7 +445,6 @@ copy_userdata_to_disk() {
     pipe_pid=$!
 
     wait "$pipe_pid"
-    wait "$yad_pid"
 
     if [ -f "$pipe_status_file" ]; then
         read -r pipe_status < "$pipe_status_file"
@@ -458,7 +462,7 @@ copy_userdata_to_disk() {
         exit 1
     fi
 
-    rm -rf /dev/shm/waydroid
+    rm -rf --one-file-system /dev/shm/waydroid
     mv "$original_user_home"/.local/share/WAYDROID_CONTAINERS/"$container_profile"/waydroid_bkp "$original_user_home"/.local/share/WAYDROID_CONTAINERS/"$container_profile"/waydroid
     rm -f "$pidfile"
 }
