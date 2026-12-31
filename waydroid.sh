@@ -29,7 +29,7 @@ fi
 
 logfile="/tmp/waydroid_logs/${instance_mode}_waydroid_$(date +%H_%M_%S)_$$_$RANDOM.log"
 exec > >(tee -a "$logfile") 2>&1
-PS4='+ ${EPOCHREALTIME} '
+PS4='+ \D{%H:%M:%S}.${EPOCHREALTIME#*[.,]} '
 set -x
 
 original_user="${SUDO_USER:-$USER}"
@@ -407,8 +407,6 @@ copy_userdata_to_disk() {
         exit 1
     fi
 
-    mkdir -p "$original_user_home"/.local/share/waydroid
-
     if ! setsid -w rsync -a -S -H --delete --numeric-ids /dev/shm/waydroid/ "$original_user_home"/.local/share/WAYDROID_CONTAINERS/"$container_profile"/waydroid_bkp/; then
         notify "Erro ao copiar arquivos de /dev/shm/waydroid para ${original_user_home}/.local/share/WAYDROID_CONTAINERS/${container_profile}/waydroid" critical
         rm -f "$pidfile"
@@ -496,6 +494,7 @@ trap cleanup EXIT INT TERM
 if waydroid_state; then
 
     systemctl stop waydroid-container.service
+    pkill -9 -f '^python3 /usr/bin/waydroid show-full-ui'
 
     if [ "$data_in_mem" = 'true' ]; then
         copy_userdata_to_disk
@@ -555,6 +554,8 @@ else
     umount "$original_user_home"/.local/share/waydroid/data/media 2>/dev/null
 
     umount "$original_user_home"/.local/share/waydroid 2>/dev/null
+
+    run_as_user mkdir -p "$original_user_home"/.local/share/waydroid
 
     if [[ "$io_mode" == 'Não' ]]; then
         if mount --bind "$original_user_home"/.local/share/WAYDROID_CONTAINERS/"$container_profile"/waydroid  "$original_user_home"/.local/share/waydroid; then
