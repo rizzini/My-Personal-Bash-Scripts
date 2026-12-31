@@ -407,56 +407,9 @@ copy_userdata_to_disk() {
         exit 1
     fi
 
-    fifo="/tmp/waydroid_progress_fifo_$$"
-    mkfifo "$fifo"
-
     mkdir -p "$original_user_home"/.local/share/waydroid
 
-    run_as_user yad --progress \
-        --title="Waydroid" \
-        --center \
-        --width=400 \
-        --text="Retornando dados para o disco..." \
-        --auto-close \
-        --skip-taskbar \
-        --no-buttons \
-        < "$fifo" &
-
-    yad_pid=$!
-
-    pipe_status_file="/tmp/waydroid_pipe_status_$$"
-    rm -f "$pipe_status_file"
-
-    container_profile_file="/tmp/waydroid_profile_$$"
-    echo "$container_profile" > "$container_profile_file"
-
-    setsid bash -c '
-
-    container_profile=$(</tmp/waydroid_profile_*)
-
-    cd /dev/shm
-
-    stdbuf -oL rsync -a -S -H --delete --numeric-ids --info=progress2 waydroid/ "'"$original_user_home"'"/.local/share/WAYDROID_CONTAINERS/"'"${container_profile}"'"/waydroid_bkp/
-
-    echo $? > "'"$pipe_status_file"'"
-
-    ' 2>&1 | tr '\r' '\n' | awk '{ if (match($0,/([0-9]+)%/,m)){ print m[1]; fflush() } } END{ print 100 }' > "$fifo" &
-
-    pipe_pid=$!
-
-    wait "$pipe_pid"
-
-    if [ -f "$pipe_status_file" ]; then
-        read -r pipe_status < "$pipe_status_file"
-     else
-        pipe_status=1
-    fi
-
-    rm -f "$container_profile_file"
-    rm -f "$pipe_status_file"
-    rm -f "$fifo"
-
-    if [ "$pipe_status" -ne 0 ]; then
+    if ! setsid -w rsync -a -S -H --delete --numeric-ids /dev/shm/waydroid/ "$original_user_home"/.local/share/WAYDROID_CONTAINERS/"$container_profile"/waydroid_bkp/; then
         notify "Erro ao copiar arquivos de /dev/shm/waydroid para ${original_user_home}/.local/share/WAYDROID_CONTAINERS/${container_profile}/waydroid" critical
         rm -f "$pidfile"
         exit 1
